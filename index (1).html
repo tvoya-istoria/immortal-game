@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Тест на Бессмертие — Твоя История</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #03050a;
+    color: #f8fafc;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+  }
+  .game-shell {
+    position: relative;
+    width: min(100vw, 56.25vh);
+    height: min(100vh, 177.78vw);
+    background: #050914;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.95);
+    overflow: hidden;
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+  }
+</style>
+</head>
+<body>
+<div class="game-shell">
+  <canvas id="c" width="720" height="1280"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const W = 720, H = 1280;
+
+  // Room boundaries
+  const ROOM = { left: 26, right: 694, top: 120, floor: 830 };
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * clamp(t, 0, 1);
+
+  function roundRect(x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  // ==================== PROCEDURAL SFX ENGINE ====================
+  class BossSoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.noiseBuf = null;
+      this.muted = false;
+    }
+
+    init() {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      const rate = this.ctx.sampleRate;
+      const len = rate * 2;
+      this.noiseBuf = this.ctx.createBuffer(1, len, rate);
+      const d = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+
+    playNoise(freq, type, dur, gainVal, delay = 0) {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime + delay;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const f = this.ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(freq, now);
+      f.frequency.exponentialRampToValueAtTime(Math.max(50, freq * 0.2), now + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(gainVal, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(f); f.connect(g); g.connect(this.ctx.destination);
+      src.start(now); src.stop(now + dur + 0.02);
+    }
+
+    playTone(f1, f2, type, dur, gainVal, delay = 0) {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f1, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, f2), now + dur);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(gainVal, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g); g.connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + dur + 0.02);
+    }
+
+    slam(intensity = 0.5) {
+      const g = clamp(intensity, 0.15, 0.85);
+      this.playTone(135, 34, 'sine', 0.25, g);
+      this.playNoise(320, 'lowpass', 0.18, g * 0.6);
+    }
+    gun() {
+      this.playNoise(1500, 'bandpass', 0.22, 0.55);
+      this.playTone(3200, 1500, 'sine', 0.35, 0.28, 0.05);
+    }
+    hammer() {
+      this.playTone(150, 26, 'sine', 0.5, 0.72);
+      this.playNoise(420, 'lowpass', 0.32, 0.5);
+    }
+    lightning() {
+      this.playTone(2100, 90, 'sawtooth', 0.3, 0.32);
+      this.playNoise(900, 'bandpass', 0.45, 0.5);
+    }
+    car() {
+      this.playTone(130, 320, 'sawtooth', 0.25, 0.24);
+      this.playTone(140, 26, 'sine', 0.55, 0.75, 0.22);
+      this.playNoise(1800, 'highpass', 0.4, 0.42, 0.22);
+    }
+    press() {
+      this.playTone(95, 32, 'sawtooth', 0.55, 0.45);
+      this.playTone(120, 24, 'sine', 0.45, 0.68, 0.25);
+    }
+    lava() {
+      this.playNoise(550, 'bandpass', 0.65, 0.4);
+      this.playTone(110, 48, 'triangle', 0.55, 0.32);
+    }
+    blackhole() {
+      this.playTone(420, 45, 'sine', 0.75, 0.42);
+      this.playTone(62, 190, 'sawtooth', 0.7, 0.24);
+    }
+    timewarp() {
+      this.playTone(300, 1450, 'sine', 0.4, 0.24);
+      this.playTone(1450, 240, 'sine', 0.4, 0.24, 0.3);
+    }
+    regen() {
+      this.playTone(523.25, 1046.5, 'sine', 0.32, 0.26);
+      this.playTone(659.25, 1318.5, 'sine', 0.36, 0.26, 0.08);
+      this.playTone(783.99, 1567.98, 'sine', 0.42, 0.26, 0.16);
+    }
+  }
+
+  const sfx = new BossSoundEngine();
+
+  // ==================== WEAPONS / TOOLS ====================
+  const TOOLS = [
+    { id: 'hand',      icon: '✋', name: 'ТАСКАТЬ',    dmg: 45,   quote: 'Эй! Положи на место, голова кружится!' },
+    { id: 'gun',       icon: '🔫', name: 'ПУЛЯ',       dmg: 120,  quote: 'Щекотно, но дырки в кофте остались!' },
+    { id: 'hammer',    icon: '🔨', name: 'МЬЁЛЬНИР',   dmg: 350,  quote: 'Ой! Шишка на весь лоб, но я в норме.' },
+    { id: 'lightning', icon: '⚡', name: 'МОЛНИЯ',     dmg: 500,  quote: 'Миллион вольт! Весь в саже теперь.' },
+    { id: 'car',       icon: '🏎️', name: 'СУПЕРКАР',   dmg: 950,  quote: '300 км/ч в бок! Всё болит, но я дышу.' },
+    { id: 'press',     icon: '🌊', name: '1086 АТМ',   dmg: 1400, quote: 'Меня сплющило как блинчик... ауч.' },
+    { id: 'lava',      icon: '🌋', name: 'ЛАВА',       dmg: 2200, quote: '+1200°C! Обгорел до костей, жми восстановление!' },
+    { id: 'timewarp',  icon: '⏳', name: '+100 ЛЕТ',   dmg: 5000, quote: 'Ещё 100 лет... память стирается...' }
+  ];
+
+  // ==================== GAME STATE ====================
+  let selectedTool = 0; // 0 = hand drag by default
+  let totalDamage = 0;
+  let hpPercent = 100;
+  let yearsPassed = 1;
+  let memoryPct = 100;
+
+  let shake = 0;
+  let particles = [];
+  let floatingTexts = [];
+  let floorCracks = [];
+  let activeProp = null; // visual prop animation
+  let heroQuote = 'Хватай меня пальцем и кидай, или выбери предмет снизу!';
+  let quoteTimer = 5.5;
+
+  // Persistent scars / marks on hero body (cleared only when user presses REGENERATE!)
+  // Each mark is in hero-local coordinates relative to pelvis/center
+  let bodyMarks = [];
+
+  // Pointer tracking for dragging hero or directing tools
+  const pointer = {
+    down: false,
+    x: 360,
+    y: 650,
+    prevX: 360,
+    prevY: 650,
+    vx: 0,
+    vy: 0,
+    draggingHero: false,
+    dragOffsetX: 0,
+    dragOffsetY: 0,
+    toolCooldown: 0
+  };
+
+  // Hero physics & state
+  const hero = {
+    x: 360,
+    y: ROOM.floor,
+    vx: 0,
+    vy: 0,
+    rot: 0,
+    vRot: 0,
+    scaleX: 1,
+    scaleY: 1,
+    xray: 0,
+    lavaGlow: 0,
+    regenGlow: 0,
+    wobble: 0
+  };
+
+  function addMark(type, lx, ly, size) {
+    // Limit max marks for smooth 60fps performance
+    if (bodyMarks.length > 55) bodyMarks.shift();
+    bodyMarks.push({ type, lx, ly, size, angle: Math.random() * Math.PI * 2 });
+  }
+
+  function applyDamage(amount, hitWorldX, hitWorldY, markType, quoteText) {
+    totalDamage += amount;
+    // HP drops down to minimum 1% — immortal never dies!
+    hpPercent = Math.max(1, Math.round(100 * Math.exp(-totalDamage / 2600)));
+
+    // Convert world hit coords to hero local space
+    const dx = hitWorldX - hero.x;
+    const dy = hitWorldY - hero.y;
+    const cos = Math.cos(-hero.rot);
+    const sin = Math.sin(-hero.rot);
+    const lx = clamp(dx * cos - dy * sin, -34, 34);
+    const ly = clamp(dx * sin + dy * cos, -255, -20);
+
+    addMark(markType, lx, ly, 8 + Math.random() * 10);
+
+    if (quoteText && Math.random() < 0.75) {
+      heroQuote = memoryPct === 0 ? '...Я не помню кто я. Но я не умираю.' : quoteText;
+      quoteTimer = 3.4;
+    }
+  }
+
+  function triggerRegeneration() {
+    sfx.init();
+    if (totalDamage === 0 && hpPercent === 100 && bodyMarks.length === 0) {
+      heroQuote = 'Я и так цел! Сначала испытай меня чем-нибудь.';
+      quoteTimer = 2.6;
+      return;
+    }
+    sfx.regen();
+    hpPercent = 100;
+    bodyMarks = [];
+    hero.regenGlow = 1.0;
+    hero.lavaGlow = 0;
+    hero.scaleX = 1;
+    hero.scaleY = 1;
+    hero.rot = 0;
+    hero.vRot = 0;
+    spawnParticles(hero.x, hero.y - 120, 36, '#10b981', 340, 6);
+    addFloatText(hero.x, hero.y - 270, 'КЛЕТОЧНАЯ РЕГЕНЕРАЦИЯ 100%!', '#10b981');
+    heroQuote = memoryPct === 0
+      ? 'Тело новое... но память так и не вернулась.'
+      : 'Как новенький! Ни царапины. Давай ещё!';
+    quoteTimer = 3.6;
+  }
+
+  function spawnParticles(x, y, count, color, speed = 320, size = 6) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.25 + Math.random() * 0.75) * speed;
+      particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 90,
+        life: 0.4 + Math.random() * 0.45,
+        maxLife: 0.85,
+        color,
+        size: size * (0.5 + Math.random() * 0.8)
+      });
+    }
+  }
+
+  function addFloatText(x, y, text, color = '#38bdf8') {
+    floatingTexts.push({ x, y, text, color, life: 1.05 });
+  }
+
+  function isPointOnHero(px, py) {
+    return Math.abs(px - hero.x) <= 78 && py >= hero.y - 285 && py <= hero.y + 25;
+  }
+
+  // Use selected weapon/test at pointer position
+  function useSelectedToolAt(tx, ty) {
+    const tool = TOOLS[selectedTool];
+    if (tool.id === 'hand') return;
+
+    if (tool.id === 'gun') {
+      sfx.gun();
+      shake = 10;
+      const hx = clamp(tx, hero.x - 35, hero.x + 35);
+      const hy = clamp(ty, hero.y - 250, hero.y - 30);
+      hero.vx += (hero.x >= tx ? 1 : -1) * 260;
+      hero.vRot += (hero.x >= tx ? 1 : -1) * 3.5;
+      spawnParticles(hx, hy, 20, '#facc15', 380, 5);
+      applyDamage(tool.dmg, hx, hy, 'bullet', tool.quote);
+      addFloatText(hx, hy - 30, `-${tool.dmg} УРОН`, '#facc15');
+      activeProp = { type: 'gun', x: tx, y: ty, timer: 0.25 };
+    } else if (tool.id === 'hammer') {
+      sfx.hammer();
+      shake = 22;
+      hero.scaleY = 0.45;
+      hero.scaleX = 1.48;
+      hero.vy = 450;
+      floorCracks.push({ x: hero.x, w: 150 });
+      if (floorCracks.length > 5) floorCracks.shift();
+      spawnParticles(hero.x, hero.y - 120, 28, '#94a3b8', 360, 7);
+      applyDamage(tool.dmg, hero.x, hero.y - 220, 'bruise', tool.quote);
+      addFloatText(hero.x, hero.y - 260, `БДЫЩ! +${tool.dmg}`, '#38bdf8');
+      activeProp = { type: 'hammer', x: hero.x, y: hero.y - 190, timer: 0.45 };
+    } else if (tool.id === 'lightning') {
+      sfx.lightning();
+      shake = 18;
+      hero.xray = 1.0;
+      hero.vRot += (Math.random() - 0.5) * 8;
+      spawnParticles(hero.x, hero.y - 130, 32, '#38bdf8', 460, 5);
+      applyDamage(tool.dmg, hero.x, hero.y - 140, 'scorch', tool.quote);
+      addFloatText(hero.x, hero.y - 270, `1 000 000 В! +${tool.dmg}`, '#7dd3fc');
+      activeProp = { type: 'lightning', x: hero.x, y: hero.y - 140, timer: 0.35 };
+    } else if (tool.id === 'car') {
+      sfx.car();
+      shake = 26;
+      const fromRight = tx >= hero.x;
+      hero.vx = fromRight ? -680 : 680;
+      hero.vy = -420;
+      hero.vRot = fromRight ? -9 : 9;
+      spawnParticles(hero.x, hero.y - 100, 36, '#ef4444', 480, 7);
+      spawnParticles(hero.x, hero.y - 100, 18, '#fef08a', 400, 4);
+      applyDamage(tool.dmg, hero.x, hero.y - 120, 'bruise', tool.quote);
+      addFloatText(hero.x, hero.y - 270, `300 КМ/Ч! +${tool.dmg}`, '#f87171');
+      activeProp = { type: 'car', x: hero.x, y: hero.y, dir: fromRight ? -1 : 1, timer: 0.65 };
+    } else if (tool.id === 'press') {
+      sfx.press();
+      shake = 22;
+      hero.scaleY = 0.24;
+      hero.scaleX = 1.82;
+      hero.y = ROOM.floor;
+      hero.vy = 0;
+      spawnParticles(hero.x, ROOM.floor - 30, 26, '#38bdf8', 340, 6);
+      applyDamage(tool.dmg, hero.x, hero.y - 150, 'crack', tool.quote);
+      addFloatText(hero.x, hero.y - 240, `1 086 АТМ! +${tool.dmg}`, '#38bdf8');
+      activeProp = { type: 'press', x: hero.x, y: ROOM.floor - 40, timer: 0.6 };
+    } else if (tool.id === 'lava') {
+      sfx.lava();
+      shake = 14;
+      hero.lavaGlow = 1.0;
+      hero.vy = -260;
+      spawnParticles(tx, ty, 28, '#f97316', 320, 7);
+      spawnParticles(tx, ty, 14, '#facc15', 260, 5);
+      applyDamage(tool.dmg, hero.x, hero.y - 110, 'scorch', tool.quote);
+      addFloatText(hero.x, hero.y - 260, `+1200°C! +${tool.dmg}`, '#fb923c');
+      activeProp = { type: 'lava', x: tx, y: ty, timer: 0.65 };
+    } else if (tool.id === 'timewarp') {
+      sfx.timewarp();
+      shake = 12;
+      yearsPassed += 100;
+      memoryPct = Math.max(0, memoryPct - 10);
+      spawnParticles(hero.x, hero.y - 130, 28, '#38bdf8', 350, 5);
+      applyDamage(tool.dmg, hero.x, hero.y - 220, 'crack', tool.quote);
+      addFloatText(hero.x, hero.y - 270, memoryPct > 0 ? '-10% ПАМЯТИ' : 'ПАМЯТЬ 0%!', '#ef4444');
+      activeProp = { type: 'timewarp', x: hero.x, y: hero.y - 130, timer: 0.65 };
+    }
+  }
+
+  // ==================== POINTER EVENTS ====================
+  function getCanvasCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * W,
+      y: ((clientY - rect.top) / rect.height) * H
+    };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    sfx.init();
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    pointer.down = true;
+    pointer.x = pointer.prevX = x;
+    pointer.y = pointer.prevY = y;
+    pointer.vx = 0;
+    pointer.vy = 0;
+
+    // 1. Sound button top-right
+    if (x >= 626 && x <= 696 && y >= 24 && y <= 98) {
+      sfx.muted = !sfx.muted;
+      return;
+    }
+
+    // 2. Manual REGENERATE Button (y: 846..918)
+    if (x >= 150 && x <= 570 && y >= 844 && y <= 920) {
+      triggerRegeneration();
+      return;
+    }
+
+    // 3. Bottom 2x4 Weapon Grid (y: 932..1260)
+    if (y >= 932 && y <= 1265) {
+      const col = Math.floor((x - 24) / 170);
+      const row = Math.floor((y - 940) / 160);
+      const idx = row * 4 + col;
+      if (col >= 0 && col < 4 && row >= 0 && row < 2 && idx < TOOLS.length) {
+        selectedTool = idx;
+        // If user picks an instant heavy prop while tapping it, give subtle feedback
+        heroQuote = `Выбрано: ${TOOLS[idx].name}. Тапай или веди пальцем по герою!`;
+        quoteTimer = 2.5;
+        return;
+      }
+    }
+
+    // 4. Inside Room Arena (y: 115..838)
+    if (y >= 115 && y <= 840) {
+      // If "HAND" tool is selected OR user grabs directly on hero (when not using rapid fire), allow dragging!
+      if (selectedTool === 0 || isPointOnHero(x, y) && selectedTool === 0) {
+        pointer.draggingHero = true;
+        pointer.dragOffsetX = hero.x - x;
+        pointer.dragOffsetY = hero.y - y;
+        hero.vx = 0;
+        hero.vy = 0;
+        hero.vRot = 0;
+      } else {
+        // Apply selected weapon at finger position!
+        useSelectedToolAt(x, y);
+        pointer.toolCooldown = 0.24;
+      }
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointer.down) return;
+    e.preventDefault();
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    pointer.vx = (x - pointer.x) * 45;
+    pointer.vy = (y - pointer.y) * 45;
+    pointer.prevX = pointer.x;
+    pointer.prevY = pointer.y;
+    pointer.x = x;
+    pointer.y = y;
+
+    if (pointer.draggingHero) {
+      hero.x = clamp(x + pointer.dragOffsetX, ROOM.left + 45, ROOM.right - 45);
+      hero.y = clamp(y + pointer.dragOffsetY, ROOM.top + 240, ROOM.floor);
+      hero.rot = clamp(pointer.vx * 0.00045, -0.65, 0.65);
+    } else if (y >= 120 && y <= 835 && pointer.toolCooldown <= 0 && selectedTool !== 0) {
+      // Continuous swipe attack across hero (especially fun for gun, lightning, lava!)
+      if (isPointOnHero(x, y) || selectedTool === 6 || selectedTool === 3) {
+        useSelectedToolAt(x, y);
+        pointer.toolCooldown = selectedTool === 1 ? 0.14 : 0.35;
+      }
+    }
+  });
+
+  function releasePointer() {
+    if (pointer.draggingHero) {
+      // Throw hero with finger velocity!
+      hero.vx = clamp(pointer.vx * 0.85, -1400, 1400);
+      hero.vy = clamp(pointer.vy * 0.85, -1400, 1400);
+      hero.vRot = clamp(pointer.vx * 0.004, -10, 10);
+    }
+    pointer.down = false;
+    pointer.draggingHero = false;
+  }
+
+  canvas.addEventListener('pointerup', releasePointer);
+  canvas.addEventListener('pointercancel', releasePointer);
+
+  // ==================== CHARACTER RENDERER WITH PERSISTENT DAMAGE ====================
+  function drawLimb(x1, y1, mx, my, x2, y2, w1, w2, col1, col2) {
+    const g = ctx.createLinearGradient(x1, y1, x2, y2);
+    g.addColorStop(0, col1);
+    g.addColorStop(1, col2);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = (w1 + w2) * 0.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+    ctx.stroke();
+  }
+
+  function drawHeroCharacter(t) {
+    ctx.save();
+    ctx.translate(hero.x, hero.y);
+
+    // Ground shadow scales with height above floor
+    const heightAboveFloor = Math.max(0, ROOM.floor - hero.y);
+    const shScale = clamp(1 - heightAboveFloor / 600, 0.25, 1);
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.65 * shScale})`;
+    ctx.beginPath();
+    ctx.ellipse(0, heightAboveFloor + 4, 64 * shScale, 15 * shScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(hero.rot);
+    ctx.scale(hero.scaleX, hero.scaleY);
+
+    // DNA Regeneration Aura
+    if (hero.regenGlow > 0.02) {
+      const rg = ctx.createRadialGradient(0, -115, 15, 0, -115, 165);
+      rg.addColorStop(0, `rgba(16, 185, 129, ${hero.regenGlow * 0.6})`);
+      rg.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(0, -115, 165, 0, Math.PI * 2); ctx.fill();
+
+      ctx.strokeStyle = `rgba(52, 211, 153, ${hero.regenGlow})`;
+      ctx.lineWidth = 3.2;
+      for (let y = -225; y <= -10; y += 16) {
+        const sx = Math.sin(y * 0.06 + t * 15) * 62;
+        ctx.beginPath(); ctx.arc(sx, y, 4.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(-sx, y, 4.5, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    const isAirborne = heightAboveFloor > 12 || pointer.draggingHero;
+    const bob = isAirborne ? 0 : Math.sin(t * 3.5) * 3;
+    const legSwing = isAirborne ? Math.sin(t * 14) * 14 : 0;
+    const armFlail = isAirborne ? -55 + Math.cos(t * 14) * 18 : Math.sin(t * 2.5) * 5;
+
+    // Legs
+    drawLimb(-16, -92 + bob, -20 - legSwing * 0.5, -48, -22 - legSwing, -8, 22, 16, '#1e293b', '#090d16');
+    drawLimb(16, -92 + bob, 20 + legSwing * 0.5, -48, 22 + legSwing, -8, 22, 16, '#334155', '#0f172a');
+
+    // Sneakers
+    ctx.fillStyle = '#0f172a';
+    roundRect(-36 - legSwing, -14, 30, 14, 7); ctx.fill();
+    roundRect(8 + legSwing, -14, 30, 14, 7); ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-35 - legSwing, -4, 28, 4);
+    ctx.fillRect(9 + legSwing, -4, 28, 4);
+
+    // Arms
+    drawLimb(-32, -168 + bob, -52, -130 + armFlail, -46, -95 + armFlail, 18, 13, '#1e293b', '#090d16');
+    drawLimb(32, -168 + bob, 52, -130 + armFlail, 46, -95 + armFlail, 18, 13, '#334155', '#0f172a');
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(-46, -92 + armFlail, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(46, -92 + armFlail, 9, 0, Math.PI * 2); ctx.fill();
+
+    // Black Hoodie Torso (#111827)
+    const tg = ctx.createLinearGradient(-40, -180, 42, -85);
+    tg.addColorStop(0, '#1f2937');
+    tg.addColorStop(0.5, '#111827');
+    tg.addColorStop(1, '#070a10');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(-36, -178 + bob);
+    ctx.quadraticCurveTo(0, -186 + bob, 36, -178 + bob);
+    ctx.quadraticCurveTo(44, -132 + bob, 36, -86 + bob);
+    ctx.quadraticCurveTo(0, -80 + bob, -36, -86 + bob);
+    ctx.quadraticCurveTo(-44, -132 + bob, -36, -178 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = hero.regenGlow > 0.1 ? '#10b981' : 'rgba(148, 163, 184, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Hoodie strings
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-9, -172 + bob); ctx.lineTo(-10, -140 + bob);
+    ctx.moveTo(9, -172 + bob); ctx.lineTo(10, -140 + bob);
+    ctx.stroke();
+
+    // White Round Head rgb(248, 250, 252)
+    ctx.save();
+    ctx.translate(0, -220 + bob);
+    const hg = ctx.createRadialGradient(-10, -12, 6, 0, 0, 42);
+    hg.addColorStop(0, 'rgb(248, 250, 252)');
+    hg.addColorStop(0.8, 'rgb(241, 245, 249)');
+    hg.addColorStop(1, '#cbd5e1');
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Face Expression changes based on accumulated damage & dragging!
+    if (pointer.draggingHero) {
+      // Dizzy / surprised while being dragged
+      [-12, 12].forEach((ex) => {
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath(); ctx.arc(ex, -3, 6.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex + 1.5, -5, 2, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(0, 14, 7.5, 0, Math.PI * 2); ctx.stroke();
+    } else if (hpPercent <= 25) {
+      // Heavily battered look: one swollen eye, crooked grin, still alive!
+      ctx.fillStyle = '#4c1d95';
+      ctx.beginPath(); ctx.arc(-13, -3, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-18, -3); ctx.lineTo(-8, -3); ctx.stroke();
+
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath(); ctx.arc(12, -3, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(13.5, -4.5, 1.8, 0, Math.PI * 2); ctx.fill();
+
+      // Band-aid on cheek
+      ctx.save();
+      ctx.translate(18, 10);
+      ctx.rotate(-0.35);
+      ctx.fillStyle = '#fed7aa';
+      roundRect(-9, -4, 18, 8, 2); ctx.fill();
+      ctx.restore();
+
+      // Wobbly stubborn smirk
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-10, 14);
+      ctx.quadraticCurveTo(0, 19, 12, 11);
+      ctx.stroke();
+    } else if (hpPercent <= 70) {
+      // Scratched / annoyed grin
+      [-12, 12].forEach((ex) => {
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath(); ctx.arc(ex, -3, 5.2, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-18, -12); ctx.lineTo(-6, -7);
+      ctx.moveTo(6, -7); ctx.lineTo(18, -12);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-9, 13); ctx.lineTo(9, 11);
+      ctx.stroke();
+    } else {
+      // Fresh 100% smug immortal grin
+      [-12, 12].forEach((ex) => {
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath(); ctx.arc(ex, -3, 5.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex + 1.5, -4.5, 1.8, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-18, -11); ctx.lineTo(-7, -8);
+      ctx.moveTo(7, -8); ctx.lineTo(18, -12);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 9, 10, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // ==================== RENDER PERSISTENT DAMAGE MARKS ON HERO ====================
+    bodyMarks.forEach((m) => {
+      ctx.save();
+      ctx.translate(m.lx, m.ly + bob);
+      ctx.rotate(m.angle);
+      if (m.type === 'bruise') {
+        ctx.fillStyle = 'rgba(88, 28, 135, 0.62)';
+        ctx.beginPath(); ctx.ellipse(0, 0, m.size, m.size * 0.65, 0, 0, Math.PI * 2); ctx.fill();
+      } else if (m.type === 'bullet') {
+        ctx.fillStyle = '#020617';
+        ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else if (m.type === 'scorch') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.beginPath(); ctx.arc(0, 0, m.size * 1.15, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (m.type === 'crack') {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-m.size, -4); ctx.lineTo(-2, 2); ctx.lineTo(4, -5); ctx.lineTo(m.size, 4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+
+    // X-ray skeleton flash on lightning
+    if (hero.xray > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = hero.xray;
+      ctx.fillStyle = '#020617';
+      ctx.beginPath(); ctx.arc(0, -220 + bob, 42, 0, Math.PI * 2); ctx.fill();
+      roundRect(-36, -180 + bob, 72, 95, 16); ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, -222 + bob, 24, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -198 + bob); ctx.lineTo(0, -95 + bob); ctx.stroke();
+      for (let ry = -168; ry <= -122; ry += 14) {
+        ctx.beginPath(); ctx.moveTo(-22, ry + bob); ctx.lineTo(22, ry + bob); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // ==================== MAIN UPDATE & RENDER LOOP ====================
+  let lastT = 0;
+  function loop(perf) {
+    if (!lastT) lastT = perf;
+    const dt = Math.min(0.05, (perf - lastT) / 1000);
+    lastT = perf;
+    const t = perf / 1000;
+
+    if (pointer.toolCooldown > 0) pointer.toolCooldown -= dt;
+    if (quoteTimer > 0) quoteTimer -= dt;
+    shake = Math.max(0, shake - dt * 45);
+    hero.xray = Math.max(0, hero.xray - dt * 2.5);
+    hero.lavaGlow = Math.max(0, hero.lavaGlow - dt * 0.9);
+    hero.regenGlow = Math.max(0, hero.regenGlow - dt * 1.15);
+
+    hero.scaleX = lerp(hero.scaleX, 1, dt * 9);
+    hero.scaleY = lerp(hero.scaleY, 1, dt * 9);
+
+    // Ragdoll / Bounce Physics when not actively dragged by finger
+    if (!pointer.draggingHero) {
+      hero.vy += 1950 * dt; // Gravity
+      hero.x += hero.vx * dt;
+      hero.y += hero.vy * dt;
+      hero.rot += hero.vRot * dt;
+
+      // Left & Right Wall collisions
+      if (hero.x < ROOM.left + 44) {
+        hero.x = ROOM.left + 44;
+        if (Math.abs(hero.vx) > 220) {
+          const impact = Math.abs(hero.vx);
+          sfx.slam(impact / 1400);
+          shake = Math.min(18, impact * 0.014);
+          hero.scaleX = 0.72;
+          hero.scaleY = 1.25;
+          applyDamage(Math.round(impact * 0.12), hero.x - 25, hero.y - 140, 'bruise', 'Ой, стена твёрдая!');
+          spawnParticles(hero.x - 30, hero.y - 140, 12, '#38bdf8', 240, 5);
+        }
+        hero.vx = -hero.vx * 0.58;
+        hero.vRot = -hero.vRot * 0.6;
+      } else if (hero.x > ROOM.right - 44) {
+        hero.x = ROOM.right - 44;
+        if (Math.abs(hero.vx) > 220) {
+          const impact = Math.abs(hero.vx);
+          sfx.slam(impact / 1400);
+          shake = Math.min(18, impact * 0.014);
+          hero.scaleX = 0.72;
+          hero.scaleY = 1.25;
+          applyDamage(Math.round(impact * 0.12), hero.x + 25, hero.y - 140, 'bruise', 'Ауч! Снова об стену!');
+          spawnParticles(hero.x + 30, hero.y - 140, 12, '#38bdf8', 240, 5);
+        }
+        hero.vx = -hero.vx * 0.58;
+        hero.vRot = -hero.vRot * 0.6;
+      }
+
+      // Ceiling collision
+      if (hero.y < ROOM.top + 240) {
+        hero.y = ROOM.top + 240;
+        if (hero.vy < -250) {
+          sfx.slam(Math.abs(hero.vy) / 1400);
+          hero.scaleY = 0.75;
+          hero.scaleX = 1.22;
+        }
+        hero.vy = -hero.vy * 0.45;
+      }
+
+      // Floor collision
+      if (hero.y >= ROOM.floor) {
+        hero.y = ROOM.floor;
+        if (hero.vy > 280) {
+          const impact = hero.vy;
+          sfx.slam(impact / 1400);
+          shake = Math.min(20, impact * 0.015);
+          hero.scaleY = 0.65;
+          hero.scaleX = 1.32;
+          applyDamage(Math.round(impact * 0.14), hero.x, hero.y - 100, 'bruise', 'Шмяк! Пол на месте.');
+          spawnParticles(hero.x, ROOM.floor, 15, '#94a3b8', 260, 5);
+        }
+        hero.vy = hero.vy > 320 ? -hero.vy * 0.36 : 0;
+        hero.vx *= 0.84;
+        // Weeble-wobble upright recovery when resting on floor
+        hero.rot = lerp(hero.rot, 0, dt * 8);
+        hero.vRot *= 0.75;
+      }
+    }
+
+    if (activeProp) {
+      activeProp.timer -= dt;
+      if (activeProp.timer <= 0) activeProp = null;
+    }
+
+    // Update particles & floating texts
+    particles.forEach((pt) => {
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 520 * dt;
+      pt.life -= dt;
+    });
+    particles = particles.filter((pt) => pt.life > 0);
+
+    floatingTexts.forEach((ft) => {
+      ft.y -= 55 * dt;
+      ft.life -= dt;
+    });
+    floatingTexts = floatingTexts.filter((ft) => ft.life > 0);
+
+    // ==================== RENDER SCENE ====================
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    // Testing Chamber Background
+    const bg = ctx.createLinearGradient(0, 0, 0, 860);
+    bg.addColorStop(0, '#03060f');
+    bg.addColorStop(0.55, '#0b152c');
+    bg.addColorStop(1, '#060a14');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Chamber Walls & Grid
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.lineWidth = 2;
+    for (let gx = 40; gx < W; gx += 64) {
+      ctx.beginPath(); ctx.moveTo(gx, 115); ctx.lineTo(gx, 835); ctx.stroke();
+    }
+    for (let gy = 140; gy < 835; gy += 64) {
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+    }
+
+    // Reinforced Side Walls
+    ctx.fillStyle = '#090f1d';
+    ctx.fillRect(0, 110, ROOM.left, 725);
+    ctx.fillRect(ROOM.right, 110, W - ROOM.right, 725);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.fillRect(ROOM.left - 2, 110, 2, 725);
+    ctx.fillRect(ROOM.right, 110, 2, 725);
+
+    // Reinforced Chamber Floor
+    ctx.fillStyle = '#090f1d';
+    ctx.fillRect(0, ROOM.floor, W, 100);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(0, ROOM.floor, W, 3);
+
+    // Floor craters
+    floorCracks.forEach((cr) => {
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath(); ctx.ellipse(cr.x, ROOM.floor + 5, cr.w * 0.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Draw Hero
+    drawHeroCharacter(t);
+
+    // Draw Active Weapon Prop Visuals
+    if (activeProp) {
+      const ap = activeProp;
+      if (ap.type === 'hammer') {
+        ctx.save();
+        ctx.translate(ap.x, ap.y);
+        ctx.rotate(-0.35);
+        ctx.fillStyle = '#78350f';
+        roundRect(-8, -90, 16, 70, 5); ctx.fill();
+        ctx.fillStyle = '#94a3b8';
+        roundRect(-45, -35, 90, 48, 8); ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3; ctx.stroke();
+        ctx.restore();
+      } else if (ap.type === 'lightning') {
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 13;
+        ctx.beginPath();
+        ctx.moveTo(ap.x + 40, 115);
+        ctx.lineTo(ap.x - 35, 340);
+        ctx.lineTo(ap.x + 30, 500);
+        ctx.lineTo(ap.x, ap.y);
+        ctx.stroke();
+      } else if (ap.type === 'car') {
+        ctx.save();
+        ctx.translate(ap.x - ap.dir * 95, ROOM.floor);
+        ctx.scale(ap.dir, 1);
+        ctx.fillStyle = '#dc2626';
+        roundRect(-110, -76, 210, 52, 12); ctx.fill();
+        ctx.fillStyle = '#bae6fd';
+        roundRect(-65, -108, 110, 36, 10); ctx.fill();
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath(); ctx.arc(-62, -14, 22, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(58, -14, 22, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      } else if (ap.type === 'press') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(ap.x - 18, 115, 36, ap.y - 115);
+        ctx.fillStyle = '#475569';
+        roundRect(ap.x - 140, ap.y - 38, 280, 44, 8); ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(ap.x - 140, ap.y - 4, 280, 7);
+      } else if (ap.type === 'lava') {
+        const lg = ctx.createRadialGradient(ap.x, ap.y, 10, ap.x, ap.y, 95);
+        lg.addColorStop(0, '#fef08a');
+        lg.addColorStop(0.5, 'rgba(234, 88, 12, 0.85)');
+        lg.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath(); ctx.arc(ap.x, ap.y, 95, 0, Math.PI * 2); ctx.fill();
+      } else if (ap.type === 'timewarp') {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(ap.x, ap.y, 150, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Particles
+    particles.forEach((pt) => {
+      ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // Speech Bubble Quote
+    if (quoteTimer > 0 && heroQuote) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      roundRect(60, 126, 600, 56, 14);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(heroQuote, 360, 160);
+      ctx.restore();
+    }
+
+    // Floating Damage / Regen Popups
+    floatingTexts.forEach((ft) => {
+      ctx.globalAlpha = clamp(ft.life, 0, 1);
+      ctx.fillStyle = ft.color;
+      ctx.font = '900 26px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(ft.text, ft.x, ft.y);
+    });
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+
+    // ==================== TOP HUD ====================
+    // 1. Immortal Health Card
+    ctx.fillStyle = hpPercent > 25 ? 'rgba(6, 36, 26, 0.92)' : 'rgba(69, 10, 10, 0.92)';
+    ctx.strokeStyle = hpPercent > 25 ? '#10b981' : '#ef4444';
+    ctx.lineWidth = 2.5;
+    roundRect(24, 24, 200, 74, 14); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = hpPercent > 25 ? '#6ee7b7' : '#fca5a5';
+    ctx.font = '800 13px sans-serif';
+    ctx.fillText('ЗДОРОВЬЕ (∞)', 38, 48);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 26px sans-serif';
+    ctx.fillText(`${hpPercent}%`, 38, 82);
+
+    // 2. Accumulated Damage Card
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2.5;
+    roundRect(236, 24, 195, 74, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fdba74';
+    ctx.font = '800 13px sans-serif';
+    ctx.fillText('НАКОПЛЕНО УРОНА', 250, 48);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 24px sans-serif';
+    ctx.fillText(`${totalDamage}`, 250, 82);
+
+    // 3. Memory / Years Card
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = memoryPct > 30 ? '#38bdf8' : '#ef4444';
+    ctx.lineWidth = 2.5;
+    roundRect(443, 24, 172, 74, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '800 12px sans-serif';
+    ctx.fillText(`ПАМЯТЬ (${yearsPassed} ЛЕТ)`, 455, 48);
+    ctx.fillStyle = memoryPct > 30 ? '#ffffff' : '#fca5a5';
+    ctx.font = '900 24px sans-serif';
+    ctx.fillText(`${memoryPct}%`, 455, 82);
+
+    // 4. Sound Toggle Button
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+    roundRect(626, 24, 70, 74, 14); ctx.fill(); ctx.stroke();
+    ctx.font = '28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sfx.muted ? '🔇' : '🔊', 661, 70);
+
+    // ==================== MANUAL REGENERATE BUTTON ====================
+    const needsHeal = hpPercent < 100 || bodyMarks.length > 0;
+    const pulse = needsHeal ? (0.85 + Math.sin(t * 7) * 0.15) : 1;
+    ctx.save();
+    ctx.fillStyle = needsHeal ? 'rgba(6, 78, 59, 0.96)' : 'rgba(15, 23, 42, 0.9)';
+    ctx.strokeStyle = needsHeal ? `rgba(52, 211, 153, ${pulse})` : 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = needsHeal ? 3.5 : 2;
+    roundRect(150, 846, 420, 70, 18);
+    ctx.fill(); ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = needsHeal ? '#6ee7b7' : '#94a3b8';
+    ctx.font = '900 23px sans-serif';
+    ctx.fillText('🧬 ВОССТАНОВИТЬ ГЕРОЯ', 360, 889);
+    ctx.restore();
+
+    // ==================== BOTTOM TOOL DECK (2 ROWS × 4 COLS) ====================
+    ctx.fillStyle = '#070c18';
+    ctx.fillRect(0, 928, W, 352);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.fillRect(0, 928, W, 2);
+
+    TOOLS.forEach((tool, idx) => {
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const bx = 24 + col * 170;
+      const by = 944 + row * 158;
+      const bw = 158;
+      const bh = 144;
+      const active = idx === selectedTool;
+
+      ctx.fillStyle = active ? 'rgba(37, 99, 235, 0.38)' : 'rgba(15, 23, 42, 0.95)';
+      ctx.strokeStyle = active ? '#38bdf8' : 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = active ? 3.5 : 2;
+      roundRect(bx, by, bw, bh, 18);
+      ctx.fill(); ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.font = '46px sans-serif';
+      ctx.fillText(tool.icon, bx + bw * 0.5, by + 64);
+
+      ctx.fillStyle = active ? '#ffffff' : '#cbd5e1';
+      ctx.font = '900 17px sans-serif';
+      ctx.fillText(tool.name, bx + bw * 0.5, by + 104);
+
+      ctx.fillStyle = tool.id === 'hand' ? '#6ee7b7' : '#fb923c';
+      ctx.font = '800 13px sans-serif';
+      ctx.fillText(tool.id === 'hand' ? 'БРОСОК' : `+${tool.dmg} УРОН`, bx + bw * 0.5, by + 128);
+    });
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+</head>
+
+<body>
+  
+</body>
+
+</html>
